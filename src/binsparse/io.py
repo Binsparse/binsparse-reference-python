@@ -32,8 +32,14 @@ def load_binsparse(
     *,
     alias: bool | None = None,
     copy: bool | None = None,
+    mmap: bool = False,
 ) -> BinsparseTensor:
     """Load a Binsparse tensor from *path*, dispatching by file extension."""
+    if mmap:
+        if copy:
+            raise ValueError("copy and mmap cannot both be True")
+        if _suffix(path) not in {".h5", ".hdf5"}:
+            raise ValueError("mmap is only supported for HDF5 containers")
     match _suffix(path):
         case ".npz":
             with np.load(path, allow_pickle=False) as archive:
@@ -47,7 +53,7 @@ def load_binsparse(
 
             with h5py.File(path, "r") as file:
                 return BinsparseTensor.parse(
-                    HDF5BinsparseContainer(file),
+                    HDF5BinsparseContainer(file, mmap=mmap),
                     alias=alias,
                     copy=copy,
                 )
