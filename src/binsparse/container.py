@@ -51,9 +51,8 @@ str_to_dtype = {value: key for key, value in dtype_to_str.items()}
 class BinsparseContainer(ABC):
     """Common interface to a Binsparse binary container or container group."""
 
-    def __init__(self, mmap: bool = False) -> None:
+    def __init__(self) -> None:
         self.data_types: dict[str, str] = {}
-        self.mmap: bool = mmap
 
     def read_header(self) -> dict[str, Any]:
         """Return the decoded Binsparse JSON descriptor."""
@@ -120,7 +119,7 @@ class BinsparseContainer(ABC):
             except KeyError as error:
                 raise BinsparseParseError(f"unknown Binsparse type {data_type!r}") from error
             return np.asanyarray(data, dtype=dtype)  # type: ignore[call-overload]
-        encoded = self._mmap_buffer(key) if self.mmap else self._read_buffer(key)
+        encoded = self._read_buffer(key)
         data = decode(declared, encoded)
         if expected_size is not None and data.size != expected_size:
             raise BinsparseParseError(
@@ -136,10 +135,6 @@ class BinsparseContainer(ABC):
     @abstractmethod
     def _read_buffer(self, key: str) -> np.ndarray:
         """Read a named binary array without applying Binsparse decoding."""
-
-    def _mmap_buffer(self, key: str) -> np.ndarray:
-        """Map a named binary array into memory without applying Binsparse decoding."""
-        raise NotImplementedError("memory mapping is not supported by this container")
 
     def write_buffer(
         self,
@@ -235,10 +230,14 @@ class InMemoryBinsparseContainer(BinsparseContainer):
 
 
 class HDF5BinsparseContainer(BinsparseContainer):
-    """Adapt an h5py ``Container`` or ``Group``."""
+    """
+    Adapt an h5py ``Container`` or ``Group``.
+    Accepts an optional ``mmap`` argument to memory-map the underlying HDF5 datasets.
+    """
 
     def __init__(self, group: Any, mmap: bool = False):
-        super().__init__(mmap=mmap)
+        super().__init__()
+        self.mmap = mmap
         self.group = group
 
     def _read_header(self) -> dict[str, Any]:
@@ -254,6 +253,8 @@ class HDF5BinsparseContainer(BinsparseContainer):
         )
 
     def _read_buffer(self, key: str) -> np.ndarray:
+        if self.mmap:
+            return self._mmap_buffer(key)
         return np.asarray(self.group[key][()])
 
     def _check_mmapable(self, dataset: Any) -> int:
