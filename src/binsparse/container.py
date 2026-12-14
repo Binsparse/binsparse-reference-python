@@ -256,14 +256,28 @@ class HDF5BinsparseContainer(BinsparseContainer):
     def _read_buffer(self, key: str) -> np.ndarray:
         return np.asarray(self.group[key][()])
 
-    def _mmap_buffer(self, key: str) -> np.ndarray:
-        dataset = self.group[key]
-        offset = dataset.id.get_offset()
-        if offset is None:
+    def _check_mmapable(self, dataset: Any) -> bool:
+        """Raises if the dataset is not mmapable, returns file offset otherwise"""
+        import h5py
+
+        if dataset.compression is not None:
             raise ValueError(
-                f"HDF5 dataset {key!r} is not stored contiguously "
+                f"HDF5 dataset {dataset.name!r} is compressed "
                 "and cannot be memory-mapped"
             )
+        if dataset.id.get_create_plist().get_layout() != h5py.h5d.CONTIGUOUS:
+            raise ValueError(
+                f"HDF5 dataset {dataset.name!r} is not stored contiguously"
+                "and cannot be memory-mapped"
+            )
+        offset = dataset.id.get_offset()
+        if offset is None:
+            raise ValueError(f"HDF5 dataset {dataset.name!r} reported no file offset")
+        return offset
+
+    def _mmap_buffer(self, key: str) -> np.ndarray:
+        dataset = self.group[key]
+        offset = self._check_mmapable(dataset)
         return np.memmap(
             dataset.file.filename,
             dtype=dataset.dtype,
