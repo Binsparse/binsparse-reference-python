@@ -12,7 +12,6 @@ import numpy as np
 
 from .errors import BinsparseParseError
 
-
 BINSPARSE_HEADER = "binsparse"
 
 
@@ -119,7 +118,7 @@ class BinsparseContainer(ABC):
                 dtype = str_to_dtype[data_type]
             except KeyError as error:
                 raise BinsparseParseError(f"unknown Binsparse type {data_type!r}") from error
-            return np.asarray(data, dtype=dtype)  # type: ignore[call-overload]
+            return np.asanyarray(data, dtype=dtype)  # type: ignore[call-overload]
         encoded = self._read_buffer(key)
         data = decode(declared, encoded)
         if expected_size is not None and data.size != expected_size:
@@ -231,10 +230,14 @@ class InMemoryBinsparseContainer(BinsparseContainer):
 
 
 class HDF5BinsparseContainer(BinsparseContainer):
-    """Adapt an h5py ``Container`` or ``Group``."""
+    """
+    Adapt an h5py ``Container`` or ``Group``.
+    Accepts an optional ``mmap`` argument to memory-map the underlying HDF5 datasets.
+    """
 
-    def __init__(self, group: Any):
+    def __init__(self, group: Any, mmap: bool = False):
         super().__init__()
+        self.mmap = mmap
         self.group = group
 
     def _read_header(self) -> dict[str, Any]:
@@ -250,7 +253,39 @@ class HDF5BinsparseContainer(BinsparseContainer):
         )
 
     def _read_buffer(self, key: str) -> np.ndarray:
+        if self.mmap:
+            return self._mmap_buffer(key)
         return np.asarray(self.group[key][()])
+
+    def _check_mmapable(self, dataset: Any) -> int:
+        """Raises if the dataset is not mmapable, returns file offset otherwise"""
+        import h5py
+
+        if dataset.compression is not None:
+            raise ValueError(
+                f"HDF5 dataset {dataset.name!r} is compressed "
+                "and cannot be memory-mapped"
+            )
+        if dataset.id.get_create_plist().get_layout() != h5py.h5d.CONTIGUOUS:
+            raise ValueError(
+                f"HDF5 dataset {dataset.name!r} is not stored contiguously "
+                "and cannot be memory-mapped"
+            )
+        offset = dataset.id.get_offset()
+        if offset is None:
+            raise ValueError(f"HDF5 dataset {dataset.name!r} reported no file offset")
+        return offset
+
+    def _mmap_buffer(self, key: str) -> np.ndarray:
+        dataset = self.group[key]
+        offset = self._check_mmapable(dataset)
+        return np.memmap(
+            dataset.file.filename,
+            dtype=dataset.dtype,
+            mode="r",
+            offset=offset,
+            shape=dataset.shape,
+        )
 
     def _write_buffer(self, key: str, value: np.ndarray) -> None:
         if key in self.group:

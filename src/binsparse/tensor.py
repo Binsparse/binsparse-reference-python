@@ -313,7 +313,7 @@ class CustomTensor(BinsparseTensor):
     ) -> dict[str, Any]:
         match level:
             case ElementLevel(values):
-                container.write_buffer("values", np.asarray(values), copy=copy)
+                container.write_buffer("values", np.asanyarray(values), copy=copy)
                 return {"level_desc": "element"}
             case DenseLevel(rank, child_level):
                 child = CustomTensor._serialize_level(
@@ -327,10 +327,10 @@ class CustomTensor(BinsparseTensor):
                             f"sparse level at depth {depth} requires pointers"
                         )
                     name = f"pointers_to_{depth}"
-                    container.write_buffer(name, np.asarray(pointers), copy=copy)
+                    container.write_buffer(name, np.asanyarray(pointers), copy=copy)
                 for offset, index in enumerate(indices):
                     name = f"indices_{depth + offset}"
-                    container.write_buffer(name, np.asarray(index), copy=copy)
+                    container.write_buffer(name, np.asanyarray(index), copy=copy)
                 child = CustomTensor._serialize_level(
                     container, child_level, depth + rank, copy
                 )
